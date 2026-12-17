@@ -52,6 +52,7 @@ li span{flex:1;overflow-wrap:anywhere}
 </div>
 <ol id="list"></ol>
 <div id="opt"></div>
+<div id="delbox" style="margin-bottom:8px" hidden><label><input type="checkbox" id="delchk" checked> After saving, permanently delete the packing slip and order files</label></div>
 <button id="go" disabled></button>
 <p id="msg" role="status"></p>
 <div id="namebox" hidden><label for="fname">File name (before saving)</label><input id="fname" style="display:block;width:100%;margin-top:6px;cursor:text"></div>
@@ -91,7 +92,7 @@ if(t[3]){const l=document.createElement("label");l.textContent=t[3];const i=docu
 if(k==="rotate"){const l=document.createElement("label");l.innerHTML='Degrees clockwise (90, 180 or 270)<input id="deg" type="number" value="90" step="90">';$("opt").append(l)}
 $("msg").textContent="";draw()}
 let result=null;
-function draw(){$("save").hidden=$("namebox").hidden=true;$("reset").hidden=!files.length;$("list").innerHTML="";files.forEach((f,i)=>{const li=document.createElement("li"),s=document.createElement("span");s.textContent=f.name;li.append(s);
+function draw(){$("save").hidden=$("namebox").hidden=true;$("reset").hidden=!files.length;$("delbox").hidden=!(tool==="merge"&&window.showOpenFilePicker);$("list").innerHTML="";files.forEach((f,i)=>{const li=document.createElement("li"),s=document.createElement("span");s.textContent=f.name;li.append(s);
 const add=(t,label,fn)=>{const b=document.createElement("button");b.textContent=t;b.setAttribute("aria-label",label+" "+f.name);b.onclick=()=>{fn();draw()};li.append(b)};
 if(i>0)add("↑","Move up",()=>files.splice(i-1,2,files[i],files[i-1]));
 add("✕","Remove",()=>files.splice(i,1));$("list").append(li)});
@@ -103,7 +104,16 @@ if(tool==="merge"){const rank=f=>/packing[ _-]?slip/i.test(f.name)?0:1;files.sor
 draw()}
 $("file").onchange=e=>{take(e.target.files);e.target.value=""};
 const d=$("drop");d.ondragover=e=>{e.preventDefault();d.classList.add("over")};d.ondragleave=()=>d.classList.remove("over");
-d.ondrop=e=>{e.preventDefault();d.classList.remove("over");take(e.dataTransfer.files)};
+const withHandle=async h=>Object.assign(await h.getFile(),{handle:h});
+d.ondrop=async e=>{e.preventDefault();d.classList.remove("over");const plain=[...e.dataTransfer.files],items=[...e.dataTransfer.items];
+if(tool!=="merge"||!items[0]||!items[0].getAsFileSystemHandle)return take(plain);
+const wait=items.map(i=>i.getAsFileSystemHandle());
+try{take(await Promise.all((await Promise.all(wait)).filter(h=>h.kind==="file").map(withHandle)))}catch(err){take(plain)}};
+$("pick").onclick=async e=>{if(tool!=="merge"||!window.showOpenFilePicker)return;e.preventDefault();
+try{const hs=await window.showOpenFilePicker({multiple:true,types:[{description:"PDF",accept:{"application/pdf":[".pdf"]}}]});take(await Promise.all(hs.map(withHandle)))}
+catch(err){if(err.name==="SecurityError")$("file").click()}};
+async function cleanup(list,kept){let n=0;const bad=[];for(const f of list){try{if(!f.handle||kept&&await f.handle.isSameEntry(kept))throw 0;await f.handle.remove();n++}catch(e){bad.push(f.name)}}
+return list.length?". Deleted "+n+" original file(s)."+(bad.length?" Not deleted: "+bad.join(", "):""):""}
 function groups(text,n){return text.split(",").map(p=>{const m=p.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);if(!m)throw Error("Write pages like 1-3, 5.");
 const a=+m[1],b=+(m[2]||a);if(a<1||b>n||a>b)throw Error("Pages must be between 1 and "+n+".");return Array.from({length:b-a+1},(_,i)=>a-1+i)})}
 async function copy(src,idx){const out=await PDFLib.PDFDocument.create();(await out.copyPages(src,idx)).forEach(p=>out.addPage(p));return out.save()}
@@ -169,14 +179,16 @@ $("reset").onclick=()=>choose(tool);
 $("save").onclick=async()=>{let [name,data]=result,spot=null;
 const end=name.slice(name.lastIndexOf(".")),typed=$("fname").value.trim().replace(/[\\/:*?"<>|]/g,"-");
 if(typed)name=typed.toLowerCase().endsWith(end)?typed:typed+end;
+const doomed=tool==="merge"&&$("delchk").checked?files.filter(f=>/packing[ _-]?slip|orders/i.test(f.name)):[];
+for(const f of doomed)if(f.handle){try{await f.handle.requestPermission({mode:"readwrite"})}catch(e){}}
 const id=(name.match(/RT\d+/i)||[""])[0].toUpperCase();
 if(id&&window.showDirectoryPicker){if(saving)return;saving=true;
-try{const path=await autoSave(id,name,data);choose(tool);$("msg").textContent="Saved: "+path;return}
+try{const path=await autoSave(id,name,data),note=await cleanup(doomed);choose(tool);$("msg").textContent="Saved: "+path+note;return}
 catch(e){if(e.name==="AbortError")return;if(e.name!=="SecurityError"){$("msg").textContent="The file wasn’t saved. "+e.message;return}}
 finally{saving=false}}
 if(window.showSaveFilePicker){try{const ext=name.split(".").pop(),mime={pdf:"application/pdf",zip:"application/zip",jpg:"image/jpeg",png:"image/png",txt:"text/plain"}[ext];
 spot=await window.showSaveFilePicker({suggestedName:name,excludeAcceptAllOption:true,types:[{description:ext.toUpperCase()+" file",accept:{[mime]:["."+ext]}}]})}catch(e){if(e.name==="AbortError")return}}
-try{let done;if(spot){const w=await spot.createWritable();await w.write(data);await w.close();done="Saved: "+spot.name}else{await save(name,data);done="Sent to your downloads: "+name}
+try{let done;if(spot){const w=await spot.createWritable();await w.write(data);await w.close();done="Saved: "+spot.name+await cleanup(doomed,spot)}else{await save(name,data);done="Sent to your downloads: "+name}
 choose(tool);$("msg").textContent=done}
 catch(e){$("msg").textContent="The file wasn’t saved. Try again."}};
 $("go").onclick=async()=>{result=null;busy=true;draw();$("msg").textContent="Working…";
