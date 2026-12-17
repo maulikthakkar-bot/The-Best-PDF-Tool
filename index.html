@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Best PDF Tool</title>
+<meta name="claude:search" content="A PDF toolkit that runs in the browser. Merge, split, rotate, delete or reorder pages, compress, turn images into a PDF, convert to JPG or text, change JPG images to PNG, add page numbers or a watermark. A side menu of tools sits beside one file drop area.">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--ink:#17213a;--mute:#5d6880;--line:#dde2ec;--hi:#2754d8;--soft:#eaf0ff;--on:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1420;--card:#181f2e;--ink:#e9edf7;--mute:#9aa6bf;--line:#2c3549;--hi:#86a6ff;--soft:#222d4a;--on:#0f1420;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1420;--card:#181f2e;--ink:#e9edf7;--mute:#9aa6bf;--line:#2c3549;--hi:#86a6ff;--soft:#222d4a;--on:#0f1420;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Figtree,system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;padding:14px 24px;background:var(--card);border-bottom:1px solid var(--line)}
+h1{font-size:1.25rem;margin:0;font-weight:700}
+header p,#help{margin:0;color:var(--mute)}
+.shell{display:grid;grid-template-columns:210px minmax(0,1fr);gap:24px;max-width:1040px;margin:auto;padding:24px}
+nav{display:flex;flex-direction:column;gap:2px}
+button,input,label.pick{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+button:hover{border-color:var(--hi)}
+:focus-visible{outline:3px solid var(--hi);outline-offset:2px}
+nav button{text-align:left;background:none;border-color:transparent}
+nav button[aria-pressed=true]{background:var(--soft);color:var(--hi);font-weight:700}
+main{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:28px}
+h2{margin:0 0 4px;font-size:1.75rem}
+#drop{border:2px dashed var(--line);border-radius:12px;background:var(--bg);text-align:center;padding:48px 16px;margin-top:20px}
+#drop.over{border-color:var(--hi);background:var(--soft)}
+#drop p{color:var(--mute);margin:10px 0 0}
+label.pick,#go{display:inline-block;background:var(--hi);border-color:var(--hi);color:var(--on);font-weight:600;padding:11px 24px}
+input[type=file]{position:absolute;opacity:0;width:1px}
+input[type=file]:focus-visible+label{outline:3px solid var(--hi);outline-offset:2px}
+ol{list-style:none;padding:0}
+li{display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:8px 0}
+li span{flex:1;overflow-wrap:anywhere}
+#opt input{display:block;width:100%;margin:6px 0 14px;cursor:text}
+#go{width:100%;margin-top:8px}#go:disabled{opacity:.4;cursor:default}
+#msg{font-weight:600;margin:12px 0 0}
+@media(max-width:700px){.shell{grid-template-columns:minmax(0,1fr);padding:14px;gap:14px}nav{flex-direction:row;overflow-x:auto}nav button{white-space:nowrap}main{padding:18px}}
+</style>
+</head>
+<body>
+<header><h1>Best PDF Tool</h1><p>Your files stay on your device.</p></header>
+<div class="shell">
+<nav id="nav" aria-label="PDF tools"></nav>
+<main>
+<h2 id="name"></h2>
+<p id="help"></p>
+<div id="drop">
+<input type="file" id="file"><label class="pick" for="file" id="pick"></label>
+<p>or drop them here</p>
+</div>
+<ol id="list"></ol>
+<div id="opt"></div>
+<button id="go" disabled></button>
+<p id="msg" role="status"></p>
+<div id="namebox" hidden><label for="fname">File name (before saving)</label><input id="fname" style="display:block;width:100%;margin-top:6px;cursor:text"></div>
+<button id="save" style="width:100%;margin-top:8px;padding:12px;background:#157f3c;border-color:#157f3c;color:#fff;font-weight:700;font-size:1.1rem" hidden>Save</button>
+<button id="reset" style="width:100%;margin-top:8px" hidden>Clear and start a new file</button>
+<button id="root" style="margin-top:14px" hidden>Choose main order folder</button>
+</main>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const T={
+merge:["Merge PDF","Combine PDFs in the order listed.","Merge files"],
+split:["Split PDF","Make one PDF per page, or one per range.","Split file","Ranges, such as 1-3, 4-6 (leave empty for every page)"],
+remove:["Delete pages","Remove the pages you don’t need.","Delete pages","Pages to delete, such as 2, 5-7"],
+order:["Reorder pages","Build a new PDF in your page order. Pages you leave out are dropped.","Reorder pages","New order, such as 3, 1, 2, 4-8"],
+rotate:["Rotate PDF","Turn every page, or only the ones you list.","Rotate pages","Pages (leave empty for all)"],
+images:["Images to PDF","Put JPG and PNG images into one PDF, one per page.","Create PDF"],
+number:["Page numbers","Number each page at the bottom centre.","Add numbers"],
+mark:["Watermark","Stamp faint text across every page.","Add watermark","Watermark text (English letters)"],
+jpg:["PDF to JPG","Save each page as a JPG image.","Convert to JPG"],
+text:["PDF to text","Pull the text out of a PDF. Scanned pages have no text to extract.","Extract text"],
+compress:["Compress PDF","Best for scans and photos. Pages become images, so text can no longer be selected or searched.","Compress file"],
+png:["JPG to PNG","Convert JPG images to PNG.","Convert to PNG"]};
+let tool="merge",files=[],busy=false;
+for(const k in T){const b=document.createElement("button");b.textContent=T[k][0];b.id="t-"+k;b.onclick=()=>choose(k);$("nav").append(b)}
+function choose(k){if(busy)return;tool=k;files=[];const t=T[k];
+for(const j in T)$("t-"+j).setAttribute("aria-pressed",j===k);
+$("name").textContent=t[0];$("help").textContent=t[1];$("go").textContent=t[2];
+const many=k==="merge"||k==="images"||k==="png";$("file").multiple=many;$("file").accept=k==="images"?"image/png,image/jpeg":k==="png"?"image/jpeg":"application/pdf,.pdf";
+$("pick").textContent=k==="images"||k==="png"?"Select images":many?"Select PDF files":"Select a PDF file";
+$("opt").innerHTML="";
+if(t[3]){const l=document.createElement("label");l.textContent=t[3];const i=document.createElement("input");i.id="val";l.append(i);$("opt").append(l)}
+if(k==="rotate"){const l=document.createElement("label");l.innerHTML='Degrees clockwise (90, 180 or 270)<input id="deg" type="number" value="90" step="90">';$("opt").append(l)}
+$("msg").textContent="";draw()}
+let result=null;
+function draw(){$("save").hidden=$("namebox").hidden=true;$("reset").hidden=!files.length;$("list").innerHTML="";files.forEach((f,i)=>{const li=document.createElement("li"),s=document.createElement("span");s.textContent=f.name;li.append(s);
+const add=(t,label,fn)=>{const b=document.createElement("button");b.textContent=t;b.setAttribute("aria-label",label+" "+f.name);b.onclick=()=>{fn();draw()};li.append(b)};
+if(i>0)add("↑","Move up",()=>files.splice(i-1,2,files[i],files[i-1]));
+add("✕","Remove",()=>files.splice(i,1));$("list").append(li)});
+$("go").disabled=busy||files.length<(tool==="merge"?2:1)}
+function take(list){const img=tool==="images"||tool==="png";const ok=[...list].filter(f=>img?(tool==="png"?/image\/jpeg/:/image\/(png|jpeg)/).test(f.type):/\.pdf$/i.test(f.name)||f.type==="application/pdf");
+files=$("file").multiple?files.concat(ok):ok.length?[ok[0]]:files;
+$("msg").textContent=ok.length<list.length?"Some files were skipped because they are the wrong type.":"";
+if(tool==="merge"){const rank=f=>/packing[ _-]?slip/i.test(f.name)?0:1;files.sort((a,b)=>rank(a)-rank(b))}
+draw()}
+$("file").onchange=e=>{take(e.target.files);e.target.value=""};
+const d=$("drop");d.ondragover=e=>{e.preventDefault();d.classList.add("over")};d.ondragleave=()=>d.classList.remove("over");
+d.ondrop=e=>{e.preventDefault();d.classList.remove("over");take(e.dataTransfer.files)};
+function groups(text,n){return text.split(",").map(p=>{const m=p.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);if(!m)throw Error("Write pages like 1-3, 5.");
+const a=+m[1],b=+(m[2]||a);if(a<1||b>n||a>b)throw Error("Pages must be between 1 and "+n+".");return Array.from({length:b-a+1},(_,i)=>a-1+i)})}
+async function copy(src,idx){const out=await PDFLib.PDFDocument.create();(await out.copyPages(src,idx)).forEach(p=>out.addPage(p));return out.save()}
+async function make(){const {PDFDocument:P,degrees,rgb,StandardFonts}=PDFLib;const load=async f=>P.load(await f.arrayBuffer());
+if(tool==="merge"){const ids=files.map(f=>(f.name.match(/RT\d+/i)||[""])[0].toUpperCase());
+if(ids.some(x=>x)&&new Set(ids).size>1)throw Error("Order numbers do not match: "+ids.map(x=>x||"no RT number").join(" and ")+". Check your files.");
+const out=await P.create();for(const f of files){const s=await load(f);(await out.copyPages(s,s.getPageIndices())).forEach(p=>out.addPage(p))}return[(ids[0]||"merged")+".pdf",await out.save()]}
+if(tool==="png"){const z=new JSZip();let one,name;for(let i=0;i<files.length;i++){const bm=await createImageBitmap(files[i]),c=document.createElement("canvas");c.width=bm.width;c.height=bm.height;c.getContext("2d").drawImage(bm,0,0);
+one=await new Promise(r=>c.toBlob(r,"image/png"));if(!one)throw Error("An image was too large to convert.");name=files[i].name.replace(/\.jpe?g$/i,"")+".png";z.file(z.file(name)?(i+1)+"-"+name:name,one)}
+return files.length===1?[name,one]:["png-images.zip",await z.generateAsync({type:"blob"})]}
+if(tool==="images"){const out=await P.create();for(const f of files){const b=await f.arrayBuffer();const im=f.type==="image/png"?await out.embedPng(b):await out.embedJpg(b);
+out.addPage([im.width,im.height]).drawImage(im,{x:0,y:0,width:im.width,height:im.height})}return["images.pdf",await out.save()]}
+if(["jpg","text","compress"].includes(tool))return convert();
+const doc=await load(files[0]),n=doc.getPageCount(),all=doc.getPageIndices(),v=$("val")?$("val").value.trim():"";
+if(tool==="split"){const g=v?groups(v,n):all.map(i=>[i]);if(g.length===1)return["split.pdf",await copy(doc,g[0])];
+const z=new JSZip();for(let i=0;i<g.length;i++)z.file("part-"+(i+1)+".pdf",await copy(doc,g[i]));return["split.zip",await z.generateAsync({type:"blob"})]}
+if(tool==="remove"){if(!v)throw Error("Enter the pages to delete.");const x=new Set(groups(v,n).flat()),keep=all.filter(i=>!x.has(i));
+if(!keep.length)throw Error("Keep at least one page.");return["trimmed.pdf",await copy(doc,keep)]}
+if(tool==="order"){if(!v)throw Error("Enter the new page order.");return["reordered.pdf",await copy(doc,groups(v,n).flat())]}
+if(tool==="rotate"){const a=+$("deg").value;if(a%90)throw Error("Use 90, 180 or 270 degrees.");
+(v?groups(v,n).flat():all).forEach(i=>{const p=doc.getPage(i);p.setRotation(degrees((p.getRotation().angle+a)%360))});return["rotated.pdf",await doc.save()]}
+const font=await doc.embedFont(StandardFonts.HelveticaBold);
+if(tool==="mark"&&!v)throw Error("Enter the watermark text.");
+doc.getPages().forEach((p,i)=>{const {x,y,width:w,height:h}=p.getCropBox();
+if(tool==="number"){const s=String(i+1);p.drawText(s,{x:x+(w-font.widthOfTextAtSize(s,11))/2,y:y+22,size:11,font})}
+else{const size=Math.min(72,w*.9/font.widthOfTextAtSize(v,1)),tw=font.widthOfTextAtSize(v,size),c=Math.SQRT1_2;
+p.drawText(v,{x:x+w/2-tw/2*c,y:y+h/2-tw/2*c,size,font,color:rgb(.5,.5,.5),opacity:.35,rotate:degrees(45)})}});
+return[tool==="number"?"numbered.pdf":"watermarked.pdf",await doc.save()]}
+async function convert(){const src=await pdfjsLib.getDocument({data:await files[0].arrayBuffer(),isEvalSupported:false}).promise,n=src.numPages;
+if(tool==="text"){let s="";for(let i=1;i<=n;i++){const c=await (await src.getPage(i)).getTextContent();s+=c.items.map(t=>t.str+(t.hasEOL?"\n":"")).join("")+"\n\n"}
+if(!s.trim())throw Error("No text found. This looks like a scanned PDF.");return["text.txt",new Blob([s],{type:"text/plain"})]}
+const small=tool==="compress",out=small?await PDFLib.PDFDocument.create():null,z=new JSZip();let one;
+for(let i=1;i<=n;i++){$("msg").textContent="Working on page "+i+" of "+n+"…";
+const p=await src.getPage(i),base=p.getViewport({scale:1}),vp=p.getViewport({scale:Math.min(small?1.5:2,4000/Math.max(base.width,base.height))}),c=document.createElement("canvas");
+c.width=vp.width;c.height=vp.height;await p.render({canvasContext:c.getContext("2d"),viewport:vp}).promise;
+one=await new Promise(r=>c.toBlob(r,"image/jpeg",small?.65:.92));if(!one)throw Error("A page was too large to convert.");
+if(small){const im=await out.embedJpg(await one.arrayBuffer());out.addPage([base.width,base.height]).drawImage(im,{x:0,y:0,width:base.width,height:base.height})}else z.file("page-"+i+".jpg",one)}
+if(!small)return n===1?["page-1.jpg",one]:["pages.zip",await z.generateAsync({type:"blob"})];
+const bytes=await out.save();if(bytes.length>=files[0].size)throw Error("This file is already compact, so compressing would not make it smaller.");return["compressed.pdf",bytes]}
+const dl=window.claude&&window.claude.use?window.claude.use("downloads"):Promise.resolve(null);
+async function save(name,data){const blob=data instanceof Blob?data:new Blob([data],{type:"application/pdf"});
+const h=await dl;if(h)return h.save({filename:name,data:blob});
+const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click()}
+let rootDir=null,saving=false;
+function store(mode,fn){return new Promise((ok,no)=>{const o=indexedDB.open("pdftool",1);o.onupgradeneeded=()=>o.result.createObjectStore("k");o.onerror=no;o.onsuccess=()=>{const t=o.result.transaction("k",mode),r=fn(t.objectStore("k"));t.oncomplete=()=>ok(r.result);t.onerror=no}})}
+store("readonly",s=>s.get("root")).then(h=>{if(h)rootDir=h}).catch(()=>{});
+async function pickRoot(){rootDir=await window.showDirectoryPicker({mode:"readwrite"});try{await store("readwrite",s=>s.put(rootDir,"root"))}catch(e){}}
+if(window.showDirectoryPicker){$("root").hidden=false;$("root").onclick=async()=>{try{await pickRoot();$("msg").textContent="Main folder: "+rootDir.name}catch(e){}}}
+async function find(dir,re,depth,path){const subs=[];for await(const h of dir.values())if(h.kind==="directory")subs.push(h);
+subs.sort((a,b)=>b.name.localeCompare(a.name));
+for(const h of subs)if(re.test(h.name))return[h,path+"/"+h.name];
+if(depth>1)for(const h of subs){const f=await find(h,re,depth-1,path+"/"+h.name);if(f)return f}
+return null}
+async function autoSave(id,name,data){if(!rootDir)await pickRoot();
+const m={mode:"readwrite"};if(await rootDir.queryPermission(m)!=="granted"&&await rootDir.requestPermission(m)!=="granted")throw Error("Folder access was not allowed.");
+let found=await find(rootDir,new RegExp(id+"(?!\\d)","i"),3,rootDir.name);
+if(!found){const d=new Date(),p=n=>String(n).padStart(2,"0"),day=p(d.getDate())+"-"+p(d.getMonth()+1)+"-"+d.getFullYear();
+const dayDir=await rootDir.getDirectoryHandle(day,{create:true});found=[await dayDir.getDirectoryHandle(id,{create:true}),rootDir.name+"/"+day+"/"+id]}
+const [dir,path]=found,dot=name.lastIndexOf(".");let file=name;
+for(let i=2;;i++){try{await dir.getFileHandle(file);file=name.slice(0,dot)+" ("+i+")"+name.slice(dot)}catch(e){if(e.name==="NotFoundError")break;throw e}}
+const w=await (await dir.getFileHandle(file,{create:true})).createWritable();await w.write(data);await w.close();return path+"/"+file}
+$("reset").onclick=()=>choose(tool);
+$("save").onclick=async()=>{let [name,data]=result,spot=null;
+const end=name.slice(name.lastIndexOf(".")),typed=$("fname").value.trim().replace(/[\\/:*?"<>|]/g,"-");
+if(typed)name=typed.toLowerCase().endsWith(end)?typed:typed+end;
+const id=(name.match(/RT\d+/i)||[""])[0].toUpperCase();
+if(id&&window.showDirectoryPicker){if(saving)return;saving=true;
+try{const path=await autoSave(id,name,data);choose(tool);$("msg").textContent="Saved: "+path;return}
+catch(e){if(e.name==="AbortError")return;if(e.name!=="SecurityError"){$("msg").textContent="The file wasn’t saved. "+e.message;return}}
+finally{saving=false}}
+if(window.showSaveFilePicker){try{const ext=name.split(".").pop(),mime={pdf:"application/pdf",zip:"application/zip",jpg:"image/jpeg",png:"image/png",txt:"text/plain"}[ext];
+spot=await window.showSaveFilePicker({suggestedName:name,excludeAcceptAllOption:true,types:[{description:ext.toUpperCase()+" file",accept:{[mime]:["."+ext]}}]})}catch(e){if(e.name==="AbortError")return}}
+try{let done;if(spot){const w=await spot.createWritable();await w.write(data);await w.close();done="Saved: "+spot.name}else{await save(name,data);done="Sent to your downloads: "+name}
+choose(tool);$("msg").textContent=done}
+catch(e){$("msg").textContent="The file wasn’t saved. Try again."}};
+$("go").onclick=async()=>{result=null;busy=true;draw();$("msg").textContent="Working…";
+try{result=await make();$("msg").textContent="Ready: "+result[0]}
+catch(e){$("msg").textContent=/encrypt/i.test(e.message)?"This PDF is password protected. Remove the password and try again.":"Couldn’t finish: "+(e.message||"the file wasn’t saved.")}
+busy=false;draw();$("save").hidden=$("namebox").hidden=!result;if(result)$("fname").value=result[0].slice(0,result[0].lastIndexOf("."))};
+choose("merge");
+</script>
+</body>
+</html>
