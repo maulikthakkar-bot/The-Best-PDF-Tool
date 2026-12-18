@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Best PDF Tool</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='50' fill='%232754d8'/%3E%3Cpath d='M33 24H54L67 37V74H33Z' fill='%23fff'/%3E%3Ccircle cx='68' cy='70' r='14' fill='%23157f3c'/%3E%3C/svg%3E">
 <meta name="claude:search" content="A PDF toolkit that runs in the browser. Merge, split, rotate, delete or reorder pages, compress, turn images into a PDF, convert to JPG or text, change JPG images to PNG, add page numbers or a watermark. A side menu of tools sits beside one file drop area.">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -40,7 +41,7 @@ li span{flex:1;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
-<header><h1>Best PDF Tool</h1><p>Your files stay on your device.</p></header>
+<header><h1 style="display:flex;align-items:center;gap:10px"><svg width="36" height="36" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="#2754d8"/><path d="M33 24H54L67 37V74H33Z" fill="#fff"/><path d="M54 24V37H67Z" fill="#bcd0ff"/><rect x="40" y="46" width="20" height="4" rx="2" fill="#2754d8"/><rect x="40" y="55" width="20" height="4" rx="2" fill="#2754d8"/><circle cx="68" cy="70" r="14" fill="#157f3c" stroke="#fff" stroke-width="3"/><polyline points="62,70 67,75 75,65" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>Best PDF Tool</h1><p>Your files stay on your device.</p></header>
 <div class="shell">
 <nav id="nav" aria-label="PDF tools"></nav>
 <main>
@@ -51,6 +52,7 @@ li span{flex:1;overflow-wrap:anywhere}
 <p>or drop them here</p>
 </div>
 <ol id="list"></ol>
+<div id="autobox" hidden><p>Set Chrome to download these files into your main folder, then keep this tab open and visible.</p><button id="astart" style="width:100%;margin:8px 0;padding:12px;background:#157f3c;border-color:#157f3c;color:#fff;font-weight:700">Start auto merge</button><ul id="alog" aria-live="polite" style="list-style:none;padding:0"></ul></div>
 <div id="opt"></div>
 <div id="delbox" style="margin-bottom:8px" hidden><label><input type="checkbox" id="delchk" checked> After saving, permanently delete the packing slip and order files</label></div>
 <button id="go" disabled></button>
@@ -69,6 +71,7 @@ li span{flex:1;overflow-wrap:anywhere}
 const $=id=>document.getElementById(id);
 const T={
 merge:["Merge PDF","Combine PDFs in the order listed.","Merge files"],
+auto:["Auto merge","Watches your main folder every second. When a packing slip and an order file with the same RT number appear, it merges them, saves the result in the date and RT folder, then permanently deletes the two originals.",""],
 split:["Split PDF","Make one PDF per page, or one per range.","Split file","Ranges, such as 1-3, 4-6 (leave empty for every page)"],
 remove:["Delete pages","Remove the pages you don’t need.","Delete pages","Pages to delete, such as 2, 5-7"],
 order:["Reorder pages","Build a new PDF in your page order. Pages you leave out are dropped.","Reorder pages","New order, such as 3, 1, 2, 4-8"],
@@ -90,7 +93,7 @@ $("pick").textContent=k==="images"||k==="png"?"Select images":many?"Select PDF f
 $("opt").innerHTML="";
 if(t[3]){const l=document.createElement("label");l.textContent=t[3];const i=document.createElement("input");i.id="val";l.append(i);$("opt").append(l)}
 if(k==="rotate"){const l=document.createElement("label");l.innerHTML='Degrees clockwise (90, 180 or 270)<input id="deg" type="number" value="90" step="90">';$("opt").append(l)}
-$("msg").textContent="";draw()}
+$("msg").textContent="";const au=k==="auto";$("drop").style.display=$("go").style.display=au?"none":"";$("autobox").hidden=!au;draw()}
 let result=null;
 function draw(){$("save").hidden=$("namebox").hidden=true;$("reset").hidden=!files.length;$("delbox").hidden=!(tool==="merge"&&window.showOpenFilePicker);$("list").innerHTML="";files.forEach((f,i)=>{const li=document.createElement("li"),s=document.createElement("span");s.textContent=f.name;li.append(s);
 const add=(t,label,fn)=>{const b=document.createElement("button");b.textContent=t;b.setAttribute("aria-label",label+" "+f.name);b.onclick=()=>{fn();draw()};li.append(b)};
@@ -175,6 +178,31 @@ const dayDir=await rootDir.getDirectoryHandle(day,{create:true});found=[await da
 const [dir,path]=found,dot=name.lastIndexOf(".");let file=name;
 for(let i=2;;i++){try{await dir.getFileHandle(file);file=name.slice(0,dot)+" ("+i+")"+name.slice(dot)}catch(e){if(e.name==="NotFoundError")break;throw e}}
 const w=await (await dir.getFileHandle(file,{create:true})).createWritable();await w.write(data);await w.close();return path+"/"+file}
+let watching=false,timer=null;const stable={},failed={};
+function alog(t){const li=document.createElement("li");li.textContent=new Date().toLocaleTimeString()+"  "+t;$("alog").prepend(li);while($("alog").children.length>8)$("alog").lastChild.remove()}
+async function mergeOrder(id,g,sig){const {PDFDocument:P}=PDFLib;let path;
+try{const out=await P.create();let total=0;for(const x of [g.slip,g.ord]){const s=await P.load(await x.f.arrayBuffer());total+=s.getPageCount();(await out.copyPages(s,s.getPageIndices())).forEach(p=>out.addPage(p))}
+if(out.getPageCount()!==total)throw Error("Page count check failed.");path=await autoSave(id,id+".pdf",await out.save())}
+catch(e){failed[id]=sig;alog(id+": couldn’t merge. "+(/encrypt/i.test(e.message)?"A PDF is password protected.":e.message));return}
+try{for(const x of [g.slip,g.ord])await rootDir.removeEntry(x.h.name);alog("Merged "+id+" to "+path+". Deleted 2 original files.")}
+catch(e){failed[id]=sig;alog("Merged "+id+" to "+path+", but couldn’t delete the originals. Close them if they are open.")}}
+async function tick(){const groups={};
+for await(const h of rootDir.values()){if(h.kind!=="file"||!/\.pdf$/i.test(h.name))continue;const id=(h.name.match(/RT\d+/i)||[""])[0].toUpperCase();if(!id)continue;
+const kind=/packing[ _-]?slip/i.test(h.name)?"slip":/orders/i.test(h.name)?"ord":"";if(!kind)continue;
+const f=await h.getFile(),g=groups[id]=groups[id]||{};if(!g[kind]||f.lastModified>g[kind].f.lastModified)g[kind]={h,f}}
+for(const id in groups){const g=groups[id];if(!g.slip||!g.ord)continue;
+const sig=[g.slip,g.ord].map(x=>x.h.name+x.f.size+x.f.lastModified).join("|");
+if(failed[id]===sig||!g.slip.f.size||!g.ord.f.size)continue;
+if(stable[id]!==sig){stable[id]=sig;continue}
+delete stable[id];await mergeOrder(id,g,sig)}}
+async function scan(){if(!watching)return;
+try{await tick()}catch(e){watching=false;$("astart").textContent="Start auto merge";alog("Stopped. Can’t read the folder: "+e.message);return}
+timer=setTimeout(scan,1000)}
+$("astart").onclick=async()=>{if(watching){watching=false;clearTimeout(timer);$("astart").textContent="Start auto merge";alog("Stopped.");return}
+if(!window.showDirectoryPicker){alog("This browser can’t watch folders. Use Chrome or Edge on a computer.");return}
+try{if(!rootDir)await pickRoot();const m={mode:"readwrite"};if(await rootDir.queryPermission(m)!=="granted"&&await rootDir.requestPermission(m)!=="granted")throw Error("Folder access was not allowed.")}
+catch(e){if(e.name!=="AbortError")alog(e.message);return}
+watching=true;$("astart").textContent="Stop auto merge";alog("Watching "+rootDir.name+" every second.");scan()};
 $("reset").onclick=()=>choose(tool);
 $("save").onclick=async()=>{let [name,data]=result,spot=null;
 const end=name.slice(name.lastIndexOf(".")),typed=$("fname").value.trim().replace(/[\\/:*?"<>|]/g,"-");
