@@ -90,7 +90,7 @@ for(const j in T)$("t-"+j).setAttribute("aria-pressed",j===k);
 $("name").textContent=t[0];$("help").textContent=t[1];$("go").textContent=t[2];
 const many=k==="merge"||k==="images"||k==="png";$("file").multiple=many;$("file").accept=k==="images"?"image/png,image/jpeg":k==="png"?"image/jpeg":"application/pdf,.pdf";
 $("pick").textContent=k==="images"||k==="png"?"Select images":many?"Select PDF files":"Select a PDF file";
-$("opt").innerHTML="";
+$("opt").innerHTML="";$("root").hidden=!(window.showDirectoryPicker&&(k==="merge"||k==="auto"));
 if(t[3]){const l=document.createElement("label");l.textContent=t[3];const i=document.createElement("input");i.id="val";l.append(i);$("opt").append(l)}
 if(k==="rotate"){const l=document.createElement("label");l.innerHTML='Degrees clockwise (90, 180 or 270)<input id="deg" type="number" value="90" step="90">';$("opt").append(l)}
 $("msg").textContent="";const au=k==="auto";$("drop").style.display=$("go").style.display=au?"none":"";$("autobox").hidden=!au;draw()}
@@ -180,15 +180,18 @@ const w=await (await dir.getFileHandle(file,{create:true})).createWritable();awa
 let watching=false,timer=null,unlock=null;const stable={},failed={},waiting={};
 function alog(t){const li=document.createElement("li");li.textContent=new Date().toLocaleTimeString()+"  "+t;$("alog").prepend(li);while($("alog").children.length>8)$("alog").lastChild.remove()}
 async function mergeOrder(id,g,sig){const {PDFDocument:P}=PDFLib;let path;
-try{const out=await P.create();let total=0;for(const x of [g.slip,g.ord]){const s=await P.load(await x.f.arrayBuffer());total+=s.getPageCount();(await out.copyPages(s,s.getPageIndices())).forEach(p=>out.addPage(p))}
-if(out.getPageCount()!==total)throw Error("Page count check failed.");path=await autoSave(id,id+".pdf",await out.save())}
+try{const out=await P.create();let total=0;for(const x of [g.slip,g.ord]){if(!(await x.f.slice(-1024).text()).includes("%%EOF"))throw Error(x.h.name+" is not fully downloaded or is damaged.");const s=await P.load(await x.f.arrayBuffer());total+=s.getPageCount();(await out.copyPages(s,s.getPageIndices())).forEach(p=>out.addPage(p))}
+if(out.getPageCount()!==total)throw Error("Page count check failed.");const data=await out.save();path=await autoSave(id,id+".pdf",data);
+let d=rootDir;const parts=path.split("/").slice(1),saved=parts.pop();for(const n of parts)d=await d.getDirectoryHandle(n);
+if((await (await d.getFileHandle(saved)).getFile()).size!==data.length)throw Error("The saved file is incomplete. Originals kept.");
+for(const x of [g.slip,g.ord]){const n=await x.h.getFile();if(n.size!==x.f.size||n.lastModified!==x.f.lastModified)throw Error("A file changed during the merge. Originals kept.")}}
 catch(e){failed[id]=sig;alog(id+": couldn’t merge. "+(/encrypt/i.test(e.message)?"A PDF is password protected.":e.message));return}
 try{for(const x of [g.slip,g.ord])await rootDir.removeEntry(x.h.name);alog("Merged "+id+" to "+path+". Deleted 2 original files.");if(window.Notification&&Notification.permission==="granted")new Notification("Merge completed",{body:id+" merged and saved. Original files deleted."})}
 catch(e){failed[id]=sig;alog("Merged "+id+" to "+path+", but couldn’t delete the originals. Close them if they are open.")}}
 async function tick(){const groups={};
 for await(const h of rootDir.values()){if(h.kind!=="file"||!/\.pdf$/i.test(h.name))continue;const id=(h.name.match(/RT\d+/i)||[""])[0].toUpperCase();if(!id)continue;
 const kind=/packing[ _-]?slip/i.test(h.name)?"slip":/orders/i.test(h.name)?"ord":"";if(!kind)continue;
-const f=await h.getFile(),g=groups[id]=groups[id]||{};if(!g[kind]||f.lastModified>g[kind].f.lastModified)g[kind]={h,f}}
+const f=await h.getFile().catch(e=>{if(e.name==="NotFoundError")return null;throw e});if(!f)continue;const g=groups[id]=groups[id]||{};if(!g[kind]||f.lastModified>g[kind].f.lastModified)g[kind]={h,f}}
 for(const id in groups){const g=groups[id];if(!g.slip||!g.ord)continue;
 const sig=[g.slip,g.ord].map(x=>x.h.name+x.f.size+x.f.lastModified).join("|");
 if(failed[id]===sig||!g.slip.f.size||!g.ord.f.size)continue;
@@ -200,9 +203,10 @@ if(a.size!==g.slip.f.size||b.size!==g.ord.f.size||a.lastModified!==g.slip.f.last
 await mergeOrder(id,g,sig)}}
 const clock=new Worker(URL.createObjectURL(new Blob(["let t;onmessage=e=>{clearTimeout(t);t=setTimeout(()=>postMessage(0),e.data)}"],{type:"text/javascript"})));
 clock.onmessage=()=>scan();
-async function scan(){if(!watching)return;
-try{await tick()}catch(e){watching=false;setLabel();alog("Stopped. Can’t read the folder: "+e.message);return}
-clock.postMessage(200)}
+let scanning=false,again=false,observer=null;
+async function scan(){if(!watching)return;if(scanning){again=true;return}scanning=true;
+try{await tick()}catch(e){scanning=false;if(e.name==="NotFoundError"){clock.postMessage(500);return}watching=false;setLabel();alog("Stopped. Can’t read the folder: "+e.message);return}
+scanning=false;clock.postMessage(again?0:200);again=false}
 function setLabel(){$("astart").textContent=watching?"Stop auto merge":rootDir?"Start with last folder: "+rootDir.name:"Start auto merge (choose folder)";$("apick").hidden=watching}
 async function startAuto(pick){
 if(!window.showDirectoryPicker){alog("This browser can’t watch folders. Use Chrome or Edge on a computer.");return}
@@ -211,7 +215,8 @@ if(window.Notification&&Notification.permission==="default")Notification.request
 const m={mode:"readwrite"};if(await rootDir.queryPermission(m)!=="granted"&&await rootDir.requestPermission(m)!=="granted")throw Error("Folder access was not allowed.")}
 catch(e){if(e.name!=="AbortError")alog(e.name==="SecurityError"?"Chrome blocks folder access inside this preview. Open the downloaded best-pdf-tool.html file from your computer.":e.name==="NotFoundError"?"That folder was not found. Press Choose another folder.":e.message);return}
 if(navigator.locks)navigator.locks.request("automerge",()=>new Promise(r=>{unlock=r}));
-watching=true;setLabel();alog("Watching "+rootDir.name+" folder. Merges about 1 second after both files are downloaded.");scan()}
+watching=true;setLabel();if(window.FileSystemObserver){try{if(observer)observer.disconnect();observer=new FileSystemObserver(()=>scan());await observer.observe(rootDir)}catch(e){}}
+alog("Watching "+rootDir.name+" folder. Merges about 1 second after both files are downloaded.");scan()}
 $("astart").onclick=()=>{if(watching){watching=false;clearTimeout(timer);if(unlock)unlock();unlock=null;setLabel();alog("Stopped.");return}startAuto(false)};
 $("apick").onclick=()=>startAuto(true);
 $("reset").onclick=()=>choose(tool);
@@ -221,11 +226,11 @@ if(typed)name=typed.toLowerCase().endsWith(end)?typed:typed+end;
 const doomed=tool==="merge"&&$("delchk").checked?files.filter(f=>/packing[ _-]?slip|orders/i.test(f.name)):[];
 for(const f of doomed)if(f.handle){try{await f.handle.requestPermission({mode:"readwrite"})}catch(e){}}
 const id=(name.match(/RT\d+/i)||[""])[0].toUpperCase();
-if(id&&window.showDirectoryPicker){if(saving)return;saving=true;
+if(tool==="merge"&&id&&window.showDirectoryPicker){if(saving)return;saving=true;
 try{const path=await autoSave(id,name,data),note=await cleanup(doomed);choose(tool);$("msg").textContent="Saved: "+path+note;return}
 catch(e){if(e.name==="AbortError")return;if(e.name!=="SecurityError"){$("msg").textContent="The file wasn’t saved. "+e.message;return}}
 finally{saving=false}}
-if(window.showSaveFilePicker){try{const ext=name.split(".").pop(),mime={pdf:"application/pdf",zip:"application/zip",jpg:"image/jpeg",png:"image/png",txt:"text/plain"}[ext];
+if(tool==="merge"&&window.showSaveFilePicker){try{const ext=name.split(".").pop(),mime={pdf:"application/pdf",zip:"application/zip",jpg:"image/jpeg",png:"image/png",txt:"text/plain"}[ext];
 spot=await window.showSaveFilePicker({suggestedName:name,excludeAcceptAllOption:true,types:[{description:ext.toUpperCase()+" file",accept:{[mime]:["."+ext]}}]})}catch(e){if(e.name==="AbortError")return}}
 try{let done;if(spot){const w=await spot.createWritable();await w.write(data);await w.close();done="Saved: "+spot.name+await cleanup(doomed,spot)}else{await save(name,data);done="Sent to your downloads: "+name}
 choose(tool);$("msg").textContent=done}
