@@ -198,9 +198,11 @@ delete waiting[id];
 const a=await g.slip.h.getFile(),b=await g.ord.h.getFile();
 if(a.size!==g.slip.f.size||b.size!==g.ord.f.size||a.lastModified!==g.slip.f.lastModified||b.lastModified!==g.ord.f.lastModified)continue;
 await mergeOrder(id,g,sig)}}
+const clock=new Worker(URL.createObjectURL(new Blob(["let t;onmessage=e=>{clearTimeout(t);t=setTimeout(()=>postMessage(0),e.data)}"],{type:"text/javascript"})));
+clock.onmessage=()=>scan();
 async function scan(){if(!watching)return;
 try{await tick()}catch(e){watching=false;setLabel();alog("Stopped. Can’t read the folder: "+e.message);return}
-timer=setTimeout(scan,200)}
+clock.postMessage(200)}
 function setLabel(){$("astart").textContent=watching?"Stop auto merge":rootDir?"Start with last folder: "+rootDir.name:"Start auto merge (choose folder)";$("apick").hidden=watching}
 async function startAuto(pick){
 if(!window.showDirectoryPicker){alog("This browser can’t watch folders. Use Chrome or Edge on a computer.");return}
