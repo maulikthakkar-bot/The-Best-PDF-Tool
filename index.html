@@ -52,7 +52,7 @@ li span{flex:1;overflow-wrap:anywhere}
 <p>or drop them here</p>
 </div>
 <ol id="list"></ol>
-<div id="autobox" hidden><p>Set Chrome to download these files into your main folder, then keep this tab open and visible.</p><button id="astart" style="width:100%;margin:8px 0;padding:12px;background:#157f3c;border-color:#157f3c;color:#fff;font-weight:700">Start auto merge</button><ul id="alog" aria-live="polite" style="list-style:none;padding:0"></ul></div>
+<div id="autobox" hidden><p>Press Start and leave this tab open. It remembers your last folder. Use the downloaded file from your computer, not the preview.</p><button id="astart" style="width:100%;margin:8px 0;padding:12px;background:#157f3c;border-color:#157f3c;color:#fff;font-weight:700">Start auto merge</button><button id="apick" style="width:100%;margin-bottom:8px">Choose another folder</button><ul id="alog" aria-live="polite" style="list-style:none;padding:0"></ul></div>
 <div id="opt"></div>
 <div id="delbox" style="margin-bottom:8px" hidden><label><input type="checkbox" id="delchk" checked> After saving, permanently delete the packing slip and order files</label></div>
 <button id="go" disabled></button>
@@ -71,7 +71,7 @@ li span{flex:1;overflow-wrap:anywhere}
 const $=id=>document.getElementById(id);
 const T={
 merge:["Merge PDF","Combine PDFs in the order listed.","Merge files"],
-auto:["Auto merge","Watches your main folder every second. When a packing slip and an order file with the same RT number appear, it merges them, saves the result in the date and RT folder, then permanently deletes the two originals.",""],
+auto:["Auto merge","Watches your main folder several times a second. When a packing slip and an order file with the same RT number appear, it merges them, saves the result in the date and RT folder, then permanently deletes the two originals.",""],
 split:["Split PDF","Make one PDF per page, or one per range.","Split file","Ranges, such as 1-3, 4-6 (leave empty for every page)"],
 remove:["Delete pages","Remove the pages you don’t need.","Delete pages","Pages to delete, such as 2, 5-7"],
 order:["Reorder pages","Build a new PDF in your page order. Pages you leave out are dropped.","Reorder pages","New order, such as 3, 1, 2, 4-8"],
@@ -162,7 +162,7 @@ const h=await dl;if(h)return h.save({filename:name,data:blob});
 const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click()}
 let rootDir=null,saving=false;
 function store(mode,fn){return new Promise((ok,no)=>{const o=indexedDB.open("pdftool",1);o.onupgradeneeded=()=>o.result.createObjectStore("k");o.onerror=no;o.onsuccess=()=>{const t=o.result.transaction("k",mode),r=fn(t.objectStore("k"));t.oncomplete=()=>ok(r.result);t.onerror=no}})}
-store("readonly",s=>s.get("root")).then(h=>{if(h)rootDir=h}).catch(()=>{});
+store("readonly",s=>s.get("root")).then(h=>{if(h){rootDir=h;setLabel()}}).catch(()=>{});
 async function pickRoot(){rootDir=await window.showDirectoryPicker({mode:"readwrite"});try{await store("readwrite",s=>s.put(rootDir,"root"))}catch(e){}}
 if(window.showDirectoryPicker){$("root").hidden=false;$("root").onclick=async()=>{try{await pickRoot();$("msg").textContent="Main folder: "+rootDir.name}catch(e){}}}
 async function find(dir,re,depth,path){const subs=[];for await(const h of dir.values())if(h.kind==="directory")subs.push(h);
@@ -172,19 +172,18 @@ if(depth>1)for(const h of subs){const f=await find(h,re,depth-1,path+"/"+h.name)
 return null}
 async function autoSave(id,name,data){if(!rootDir)await pickRoot();
 const m={mode:"readwrite"};if(await rootDir.queryPermission(m)!=="granted"&&await rootDir.requestPermission(m)!=="granted")throw Error("Folder access was not allowed.");
-let found=await find(rootDir,new RegExp(id+"(?!\\d)","i"),3,rootDir.name);
-if(!found){const d=new Date(),p=n=>String(n).padStart(2,"0"),day=p(d.getDate())+"-"+p(d.getMonth()+1)+"-"+d.getFullYear();
-const dayDir=await rootDir.getDirectoryHandle(day,{create:true});found=[await dayDir.getDirectoryHandle(id,{create:true}),rootDir.name+"/"+day+"/"+id]}
+let found=await find(rootDir,new RegExp(id+"(?!\\d)","i"),1,rootDir.name);
+if(!found)found=[await rootDir.getDirectoryHandle(id,{create:true}),rootDir.name+"/"+id];
 const [dir,path]=found,dot=name.lastIndexOf(".");let file=name;
 for(let i=2;;i++){try{await dir.getFileHandle(file);file=name.slice(0,dot)+" ("+i+")"+name.slice(dot)}catch(e){if(e.name==="NotFoundError")break;throw e}}
 const w=await (await dir.getFileHandle(file,{create:true})).createWritable();await w.write(data);await w.close();return path+"/"+file}
-let watching=false,timer=null;const stable={},failed={};
+let watching=false,timer=null,unlock=null;const stable={},failed={},waiting={};
 function alog(t){const li=document.createElement("li");li.textContent=new Date().toLocaleTimeString()+"  "+t;$("alog").prepend(li);while($("alog").children.length>8)$("alog").lastChild.remove()}
 async function mergeOrder(id,g,sig){const {PDFDocument:P}=PDFLib;let path;
 try{const out=await P.create();let total=0;for(const x of [g.slip,g.ord]){const s=await P.load(await x.f.arrayBuffer());total+=s.getPageCount();(await out.copyPages(s,s.getPageIndices())).forEach(p=>out.addPage(p))}
 if(out.getPageCount()!==total)throw Error("Page count check failed.");path=await autoSave(id,id+".pdf",await out.save())}
 catch(e){failed[id]=sig;alog(id+": couldn’t merge. "+(/encrypt/i.test(e.message)?"A PDF is password protected.":e.message));return}
-try{for(const x of [g.slip,g.ord])await rootDir.removeEntry(x.h.name);alog("Merged "+id+" to "+path+". Deleted 2 original files.")}
+try{for(const x of [g.slip,g.ord])await rootDir.removeEntry(x.h.name);alog("Merged "+id+" to "+path+". Deleted 2 original files.");if(window.Notification&&Notification.permission==="granted")new Notification("Merge completed",{body:id+" merged and saved. Original files deleted."})}
 catch(e){failed[id]=sig;alog("Merged "+id+" to "+path+", but couldn’t delete the originals. Close them if they are open.")}}
 async function tick(){const groups={};
 for await(const h of rootDir.values()){if(h.kind!=="file"||!/\.pdf$/i.test(h.name))continue;const id=(h.name.match(/RT\d+/i)||[""])[0].toUpperCase();if(!id)continue;
@@ -193,16 +192,26 @@ const f=await h.getFile(),g=groups[id]=groups[id]||{};if(!g[kind]||f.lastModifie
 for(const id in groups){const g=groups[id];if(!g.slip||!g.ord)continue;
 const sig=[g.slip,g.ord].map(x=>x.h.name+x.f.size+x.f.lastModified).join("|");
 if(failed[id]===sig||!g.slip.f.size||!g.ord.f.size)continue;
-if(stable[id]!==sig){stable[id]=sig;continue}
-delete stable[id];await mergeOrder(id,g,sig)}}
+const w=waiting[id];if(!w||w.sig!==sig){waiting[id]={sig,t:Date.now()};alog(id+": both files found. Merging in under 1 second.");continue}
+if(Date.now()-w.t<600)continue;
+delete waiting[id];
+const a=await g.slip.h.getFile(),b=await g.ord.h.getFile();
+if(a.size!==g.slip.f.size||b.size!==g.ord.f.size||a.lastModified!==g.slip.f.lastModified||b.lastModified!==g.ord.f.lastModified)continue;
+await mergeOrder(id,g,sig)}}
 async function scan(){if(!watching)return;
-try{await tick()}catch(e){watching=false;$("astart").textContent="Start auto merge";alog("Stopped. Can’t read the folder: "+e.message);return}
-timer=setTimeout(scan,1000)}
-$("astart").onclick=async()=>{if(watching){watching=false;clearTimeout(timer);$("astart").textContent="Start auto merge";alog("Stopped.");return}
+try{await tick()}catch(e){watching=false;setLabel();alog("Stopped. Can’t read the folder: "+e.message);return}
+timer=setTimeout(scan,200)}
+function setLabel(){$("astart").textContent=watching?"Stop auto merge":rootDir?"Start with last folder: "+rootDir.name:"Start auto merge (choose folder)";$("apick").hidden=watching}
+async function startAuto(pick){
 if(!window.showDirectoryPicker){alog("This browser can’t watch folders. Use Chrome or Edge on a computer.");return}
-try{if(!rootDir)await pickRoot();const m={mode:"readwrite"};if(await rootDir.queryPermission(m)!=="granted"&&await rootDir.requestPermission(m)!=="granted")throw Error("Folder access was not allowed.")}
-catch(e){if(e.name!=="AbortError")alog(e.message);return}
-watching=true;$("astart").textContent="Stop auto merge";alog("Watching "+rootDir.name+" every second.");scan()};
+try{if(pick||!rootDir){rootDir=await window.showDirectoryPicker({id:"automerge",mode:"readwrite"});try{await store("readwrite",s=>s.put(rootDir,"root"))}catch(e){}}
+if(window.Notification&&Notification.permission==="default")Notification.requestPermission();
+const m={mode:"readwrite"};if(await rootDir.queryPermission(m)!=="granted"&&await rootDir.requestPermission(m)!=="granted")throw Error("Folder access was not allowed.")}
+catch(e){if(e.name!=="AbortError")alog(e.name==="SecurityError"?"Chrome blocks folder access inside this preview. Open the downloaded best-pdf-tool.html file from your computer.":e.name==="NotFoundError"?"That folder was not found. Press Choose another folder.":e.message);return}
+if(navigator.locks)navigator.locks.request("automerge",()=>new Promise(r=>{unlock=r}));
+watching=true;setLabel();alog("Watching "+rootDir.name+" folder. Merges about 1 second after both files are downloaded.");scan()}
+$("astart").onclick=()=>{if(watching){watching=false;clearTimeout(timer);if(unlock)unlock();unlock=null;setLabel();alog("Stopped.");return}startAuto(false)};
+$("apick").onclick=()=>startAuto(true);
 $("reset").onclick=()=>choose(tool);
 $("save").onclick=async()=>{let [name,data]=result,spot=null;
 const end=name.slice(name.lastIndexOf(".")),typed=$("fname").value.trim().replace(/[\\/:*?"<>|]/g,"-");
